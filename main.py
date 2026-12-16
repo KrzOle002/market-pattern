@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 from dataclasses import dataclass
+import matplotlib.pyplot as plt
 
 @dataclass(frozen=True)
 class Ekstremum:
@@ -68,3 +69,24 @@ print(len(low_price))
 
 for e in peak_price[:5]:
     print(f"{dates[e.dzien].date()} cena szytu {e.cena} i potwierdzono {dates[e.dzien_potwierdzenia].date()}")
+
+time_line = peak_price + low_price
+
+sorted_time_line = sorted(time_line, key=lambda e: e.dzien)
+
+ekstremum_price = pd.Series([e.cena for e in sorted_time_line])
+
+ekstremum_height = ekstremum_price.diff().abs()
+ekstremum_ratio = ekstremum_height / ekstremum_height.shift(1)
+
+print(ekstremum_ratio.describe())
+
+ekstremum_ratio.hist(bins=100)
+plt.axvline(0.618, color="red")
+plt.axvline(1.618, color="red")
+plt.show()
+
+np.log(ekstremum_ratio).hist(bins=50)
+plt.axvline(np.log(0.618), color="red")
+plt.axvline(np.log(1.618), color="red")
+plt.show()
