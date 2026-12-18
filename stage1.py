@@ -53,6 +53,11 @@ def liquid_universe(close, vol, weeks_index, n, lookback_weeks=13):
     return avg.rank(axis=1, ascending=False) <= n
 
 
+def build_features(prices):
+    ret_1 = prices.pct_change(1)
+    ret_4 = prices.pct_change(4)
+    target = ret_1.shift(-1)
+    return ret_1, ret_4, target
 # ================= SYMULATOR =================
 
 def backtest(weekly_returns, weights, cost):
@@ -116,3 +121,12 @@ print(equity.iloc[-1].round(1))
 
 equity.plot(logy=True, title=f"{UNIVERSE_SIZE} najpłynniejszych spółek, koszt {COST:.1%}")
 plt.show()
+
+ret_1, ret_4, target = build_features(prices)
+
+check = pd.DataFrame({
+    "ret_1": ret_1["pko"],
+    "ret_4": ret_4["pko"],
+    "target": target["pko"],
+})
+print(check.tail(5).round(4))
