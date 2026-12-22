@@ -51,9 +51,12 @@ def weekly_last(table, index):
     return table.resample(WEEK).last().reindex(index)
 
 
-def load_market():
+def load_market(fundamental_lag=0):
     """
+    fundamental_lag: o ile tygodni opóźnić C/Z, C/WK i ROE (ostrożność: nie wiemy,
+    od kiedy stooq uwzględnia nowe raporty). 0 = bez opóźnienia.
     Wczytuje wszystko i zwraca słownik:
+      last_day    ostatni dzień sesji w danych
       close_w     ceny zamknięcia w środę (tydzień x spółka)
       open_first  pierwsze otwarcie tygodnia, czyli czwartek (tydzień x spółka)
       universe    True/False: czy spółka jest w puli w danym tygodniu
@@ -83,8 +86,8 @@ def load_market():
 
     ret_w = close_w.pct_change()
     daily_ret = close_d.pct_change()
-    pe = pe_w.where(pe_w > 0)
-    pb = pb_w.where(pb_w > 0)
+    pe = pe_w.where(pe_w > 0).shift(fundamental_lag)
+    pb = pb_w.where(pb_w > 0).shift(fundamental_lag)
     features = {
         "ret_1": close_w.pct_change(1),
         "ret_4": close_w.pct_change(4),
@@ -101,7 +104,7 @@ def load_market():
     }
     wig20 = load_prices(INDEX_DIR / "wig20.txt")["close"].resample(WEEK).last().reindex(weeks).ffill()
     return {"close_w": close_w, "open_first": open_first, "universe": liquid & not_tiny,
-            "features": features, "wig20": wig20}
+            "features": features, "wig20": wig20, "last_day": close_d.index[-1]}
 
 
 def holding_returns(close_w, open_first, h):
@@ -116,6 +119,13 @@ def to_long(features, target, universe):
     long["target"] = tgt.sub(tgt.mean(axis=1), axis=0).stack()
     long.index.names = ["date", "ticker"]
     return long.dropna(subset=PRICE_FEATURES, how="all")
+
+
+def trade_cost(avg_weekly_turnover):
+    """Średni tygodniowy obrót (zł) -> szacowany koszt jednej transakcji (połowa spreadu + poślizg)."""
+    daily = avg_weekly_turnover / 5
+    cost = np.select([daily > 20e6, daily > 5e6, daily > 1e6], [0.001, 0.002, 0.004], default=0.007)
+    return pd.DataFrame(cost, index=avg_weekly_turnover.index, columns=avg_weekly_turnover.columns)
 
 
 # ================= MODEL =================
