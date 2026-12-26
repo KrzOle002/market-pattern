@@ -1,5 +1,5 @@
 """
-Comiesięczne propozycje na konto demo.
+Comiesięczne propozycje do portfela na papierze.
 
 KIEDY: w środę wieczorem (po zamknięciu sesji i aktualizacji danych na stooq)
        albo w czwartek przed otwarciem sesji. Co 4 tygodnie.
@@ -14,10 +14,10 @@ CO ROBI:
 PLIKI (tworzą się same obok skryptu):
   portfel.json         - co aktualnie masz (lista spółek), aktualizowany po potwierdzeniu
   propozycje/          - propozycja z każdego miesiąca (CSV)
-  dziennik_demo.csv    - dziennik do uzupełniania: realne ceny i spready z XTB
+  dziennik_papier.csv  - zatwierdzone decyzje; ceny i kwoty uzupełnia sam porownanie.py
 """
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -31,7 +31,7 @@ SEEDS = list(range(10))
 FUNDAMENTAL_LAG = 13        # ostrożnie: fundamenty opóźnione o kwartał
 
 PORTFOLIO_FILE = Path("portfel.json")
-JOURNAL_FILE = Path("dziennik_demo.csv")
+JOURNAL_FILE = Path("dziennik_papier.csv")
 PICKS_DIR = Path("propozycje")
 
 
@@ -39,6 +39,29 @@ def load_portfolio():
     if PORTFOLIO_FILE.exists():
         return json.loads(PORTFOLIO_FILE.read_text(encoding="utf-8"))
     return {"spolki": [], "data_decyzji": None}
+
+
+def first_execution_day(decision, now):
+    """Najwcześniejszy dzień zakupu: po dniu decyzji i nigdy wstecz (od 9:00 trwa już sesja)."""
+    today = pd.Timestamp(now).normalize()
+    possible = today if now.hour < 9 else today + pd.Timedelta(days=1)
+    return max(possible, decision + pd.Timedelta(days=1))
+
+
+def save_decision(table, decision, next_decision, now):
+    """Zapisuje zatwierdzoną propozycję: portfel.json i wiersze w dzienniku. Zwraca najwcześniejszy dzień zakupu."""
+    start = first_execution_day(decision, now)
+    journal = table.copy()
+    journal.insert(0, "data_decyzji", str(decision.date()))
+    journal.insert(1, "od_dnia", str(start.date()))
+    if JOURNAL_FILE.exists():
+        journal = pd.concat([pd.read_csv(JOURNAL_FILE), journal], ignore_index=True)
+    journal.to_csv(JOURNAL_FILE, index=False, encoding="utf-8")
+    held = table.loc[table["akcja"] != "SPRZEDAJ", "spolka"].tolist()
+    PORTFOLIO_FILE.write_text(json.dumps({"spolki": held, "data_decyzji": str(decision.date()),
+                                          "nastepna_decyzja": str(next_decision.date())},
+                                         indent=2, ensure_ascii=False), encoding="utf-8")
+    return start
 
 
 def main():
@@ -95,35 +118,31 @@ def main():
     print(f"\n=== Propozycja na podstawie danych z tygodnia kończącego się {d.date()} ===")
     print(f"Pula: {int(universe.loc[d].sum())} spółek, portfel: {TOP_N} pozycji po {1 / TOP_N:.0%}\n")
     print(table.to_string(index=False))
-    print("\nJak wykonać:")
-    print("  - SPRZEDAJ i KUP: na następnej sesji po otwarciu (zwykle czwartek rano),")
-    print(f"  - każda pozycja (także ZOSTAW) ok. {1 / TOP_N:.0%} wartości portfela,")
-    print("  - przy każdym zleceniu zapisz w dzienniku cenę wykonania oraz bid i ask z XTB,")
+    print("\nPo zatwierdzeniu:")
+    print("  - transakcje policzą się same po cenie otwarcia najbliższej sesji,")
+    print(f"  - każda pozycja (także ZOSTAW) wraca do {1 / TOP_N:.0%} wartości portfela,")
+    print("  - wynik kontra ETF-y pokaże: python porownanie.py,")
     print(f"  - następna decyzja: środa {next_decision.date()} "
           f"(jeśli to dzień bez sesji, użyj ostatniej sesji przed nim).")
     print("\nPełny ranking top 15 (dla ciekawości):")
     print(", ".join(f"{i}. {t} ({pred[t] * 100:+.1f}%)" for i, t in enumerate(pred.index[:15], 1)))
+
+    if portfolio["data_decyzji"] == str(d.date()):
+        print(f"\nDecyzja z {d.date()} jest już zapisana. Nic nie zmieniono.")
+        return
 
     PICKS_DIR.mkdir(exist_ok=True)
     out = PICKS_DIR / f"propozycja_{d.date()}.csv"
     table.to_csv(out, index=False, encoding="utf-8")
     print(f"\nZapisano: {out}")
 
-    answer = input("\nCzy wykonujesz tę propozycję na demo i zapisać ją jako nowy portfel? (t/n) > ")
+    answer = input("\nZatwierdzić tę propozycję w portfelu na papierze? (t/n) > ")
     if answer.strip().lower() != "t":
         print("Nic nie zmieniono w portfelu ani w dzienniku.")
         return
-
-    PORTFOLIO_FILE.write_text(json.dumps({"spolki": keep + buy, "data_decyzji": str(d.date()),
-                                          "nastepna_decyzja": str(next_decision.date())},
-                                         indent=2, ensure_ascii=False), encoding="utf-8")
-    journal = table[table["akcja"] != "ZOSTAW"].copy()
-    journal.insert(0, "data_decyzji", str(d.date()))
-    for col in ["data_wykonania", "cena_wykonania", "bid", "ask", "kwota_zl", "uwagi"]:
-        journal[col] = ""
-    journal.to_csv(JOURNAL_FILE, mode="a", header=not JOURNAL_FILE.exists(), index=False, encoding="utf-8")
-    print(f"Zapisano portfel ({PORTFOLIO_FILE}) i dopisano pozycje do dziennika ({JOURNAL_FILE}).")
-    print("Po wykonaniu zleceń uzupełnij w dzienniku kolumny: data_wykonania, cena_wykonania, bid, ask, kwota_zl.")
+    start = save_decision(table, d, next_decision, datetime.now())
+    print(f"Zapisano portfel ({PORTFOLIO_FILE}) i dziennik ({JOURNAL_FILE}). "
+          f"Zakup po otwarciu pierwszej sesji od {start.date()}.")
 
 
 if __name__ == "__main__":
